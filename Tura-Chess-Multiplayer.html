@@ -397,11 +397,11 @@ function tuskFinish(s,m,n){if(!s.stand?.tusk||!s.stand.type.includes('tusk'))ret
 
 function attacked(s,i,w){
  if(i<0)return false;
- if(zipEmergenceThreat(s,i,w))return true;for(const a of scarySquares(s,+!w))if(scaryGeometry(s,a,i)&&tuskRange(s,a,i))return true;
+ if(zipEmergenceThreat(s,i,w))return true;for(const a of scarySquares(s,+!w))if(scaryGeometry(s,a,i)&&tuskRange(s,a,i)&&!echoPath(a,i).slice(0,-1).some(z=>echoBlocksRay(s,z,w)))return true;
  const r=i>>3,c=i%8, enemy=p=>w?p.toUpperCase():p;
  for(const [dr,dc] of knights)if(inside(r+dr,c+dc)&&scrPiece(s,(r+dr)*8+c+dc)===enemy('n')&&tuskRange(s,(r+dr)*8+c+dc,i))return true;
  for(let j=0;j<8;j++){const [dr,dc]=dirs[j];for(let n=1;inside(r+n*dr,c+n*dc);n++){
- const p=scrPiece(s,(r+n*dr)*8+c+n*dc);if(p==='.')continue;
+ const a=(r+n*dr)*8+c+n*dc,p=scrPiece(s,a);if(p==='.'){if(echoBlocksRay(s,a,w))break;continue;}
  if(white(p)===w&&tuskRange(s,(r+n*dr)*8+c+n*dc,i)&&(p===enemy('q')||p===enemy(j<4?'b':'r')||n===1&&(p===enemy('k')||j<4&&(dr===(w?1:-1)||s.stand?.marks[(r+dr)*8+c+dc])&&p===enemy('p'))))return true;
  break;
  }}return false;
@@ -431,7 +431,7 @@ function rewound(pos,side){
  stand.dust[side]=DUST_COOLDOWN;
  return {...pos,b:pos.b.slice(),stand};
 }
-function captureSquares(pos,m){if(m.hd||m.sm)return [];if(m.tusk)return !tuskLoveShot(pos,m)&&(tuskRepeatHit(pos,m)||m.tusk==='ghostmove'&&pos.b[m.z]!=='.')?[m.z]:[];if(m.moody)return m.moody==='rebroadcast'?(m.victims||[]):[];if(m.zip){const ph=zipState(pos).phase[+!pos.w];return (m.zip==='exit'||m.zip==='step'&&ph?.left===1&&ph.piece.toLowerCase()!=='k')&&pos.b[m.z]!=='.'?[m.z]:[]}if(m.cd||m.echo||m.stop||m.swap)return [];const hit=echoImpact(pos,m);if(hit?.kind==='whoosh')m=hit.move;if(m.finger)return white(pos.b[m.z])===pos.w||barrier(pos,m)?[]:[m.z];if(m.hand)return m.hand==='delete'&&white(pos.b[m.a])!==pos.w?[m.a]:[];const wall=barrier(pos,m);if(wall)return m.via!==undefined&&wall.a===m.via&&pos.b[m.via]!=='.'?[m.via]:[];const out=[];if(m.via!==undefined&&pos.b[m.via]!=='.')out.push(m.via);if(m.z!==m.a&&m.z!==m.via&&pos.b[m.z]!=='.')out.push(m.z);if(scrType(pos,m.a)==='p'&&pos.b[m.a].toLowerCase()==='p'&&m.z===pos.ep&&m.a%8!==m.z%8)out.push((m.a>>3)*8+m.z%8);return out}
+function captureSquares(pos,m){if(m.hd||m.sm)return [];if(m.tusk)return !tuskLoveShot(pos,m)&&(tuskRepeatHit(pos,m)||m.tusk==='ghostmove'&&pos.b[m.z]!=='.')?[m.z]:[];if(m.moody)return m.moody==='rebroadcast'?(m.victims||[]):[];if(m.zip){const ph=zipState(pos).phase[+!pos.w];return (m.zip==='exit'||m.zip==='step'&&ph?.left===1&&ph.piece.toLowerCase()!=='k')&&pos.b[m.z]!=='.'?[m.z]:[]}if(m.cd||m.echo||m.stop||m.swap)return [];const hit=echoImpact(pos,m);if(hit?.kind==='whoosh')m=hit.move;if(m.finger)return white(pos.b[m.z])===pos.w||barrier(pos,m)?[]:[m.z];if(m.hand)return m.hand==='delete'&&white(pos.b[m.a])!==pos.w?[m.a]:[];const wall=barrier(pos,m);if(wall)return m.via!==undefined&&wall.a===m.via&&pos.b[m.via]!=='.'?[m.via]:[];const out=[];if(m.via!==undefined&&pos.b[m.via]!=='.')out.push(m.via);if(m.z!==m.a&&m.z!==m.via&&pos.b[m.z]!=='.'&&(!m.echoGuardResolved||white(pos.b[m.z])!==pos.w))out.push(m.z);if(!m.echoGuardResolved&&scrType(pos,m.a)==='p'&&pos.b[m.a].toLowerCase()==='p'&&m.z===pos.ep&&m.a%8!==m.z%8)out.push((m.a>>3)*8+m.z%8);return out}
 function bombHit(pos,m){if(m.hd||m.tusk||m.moody||m.hand||m.echo||m.stop||m.swap)return null;const marks=pos.stand?.mines[+pos.w];return marks?.length?captureSquares(pos,m).find(i=>marks.includes(i))??null:null}
 function dustTrigger(pos,m,next){return tuskReady(pos)?'':tuskRawDust(pos,m,next);}
 function tuskRawDust(pos,m,next){
@@ -464,7 +464,7 @@ function dustCheckers(s,defender){
  const r=k>>3,c=k%8,enemy=p=>defender?p:p.toUpperCase(),out=[];
  for(const [dr,dc] of knights){if(!inside(r+dr,c+dc))continue;const a=(r+dr)*8+c+dc;if(scrPiece(s,a)===enemy('n')&&tuskRange(s,a,k))out.push(a);}
  for(let j=0;j<8;j++){const [dr,dc]=dirs[j];for(let n=1;inside(r+n*dr,c+n*dc);n++){
-  const a=(r+n*dr)*8+c+n*dc,p=scrPiece(s,a);if(p==='.')continue;
+  const a=(r+n*dr)*8+c+n*dc,p=scrPiece(s,a);if(p==='.'){if(echoBlocksRay(s,a,!defender))break;continue;}
   if(white(p)!==defender&&tuskRange(s,a,k)&&(p===enemy('q')||p===enemy(j<4?'b':'r')||n===1&&(p===enemy('k')||j<4&&(dr===(defender?-1:1)||s.stand?.marks[a])&&p===enemy('p'))))out.push(a);
   break;
  }}return out.filter(a=>s.b[a].toLowerCase()!=='k');
@@ -542,7 +542,7 @@ function propagateMines(pos,m,next){
  st.mines[enemy]=st.mines[enemy].filter(i=>!captures.includes(i));
  if(hit&&piece!=='k')next.b[stop]='.';
  const push=fingerPush(pos,m);if(push){st.mines=st.mines.map(list=>list.map(i=>push.map[i]??i).sort((a,b)=>a-b));return;}
- const castle=!m.travel&&!m.finger&&!wall&&m.via===undefined&&piece==='k'&&Math.abs(m.z-m.a)===2;
+ const castle=!m.echoGuardResolved&&!m.travel&&!m.finger&&!wall&&m.via===undefined&&piece==='k'&&Math.abs(m.z-m.a)===2;
  const rookHome=castle?(m.z>m.a?m.a+3:m.a-4):-1;
  st.mines[side]=st.mines[side].map(i=>i===m.a?stop:i===rookHome?(m.a+m.z)/2:i).filter(i=>next.b[i]!=='.'&&white(next.b[i])===pos.w).sort((a,b)=>a-b);
 }
@@ -850,25 +850,29 @@ function handActions(pos){
 }
 // Echoes — deterministic, single-use traps and a one-turn movement lock.
 const freeAction=m=>!!(m.hd||m.tusk||m.sm||m.zip==='phase'||m.hand||m.echo||m.travel||m.stop||m.swap==='own'||m.moody);
+function echoOrderedTraps(st,side,kind){return Object.entries(st.traps||{}).filter(([,t])=>t.owner===side&&t.kind===kind).sort((a,b)=>(a[1].order??0)-(b[1].order??0)||Number(a[0])-Number(b[0]));}
 function echoPosition(pos,m){
  const st=pos.stand,side=+!pos.w,out={...st,handFree:'echo:'+m.echo,frozen:{...st.frozen},traps:{...st.traps},freezeCD:st.freezeCD.slice(),soundCD:st.soundCD.slice()};
  if(m.echo==='freeze'){out.frozen[m.a]=side;out.freezeCD[side]=7;}
- else{out.traps[m.a]={owner:side,kind:m.echo};out.soundCD[side]=6;}
+ else{const previous=echoOrderedTraps(st,side,m.echo);while(previous.length>=2){const [cell]=previous.shift();delete out.traps[cell];}previous.forEach(([cell,trap],order)=>{out.traps[cell]={...trap,order};});out.traps[m.a]={owner:side,kind:m.echo,order:previous.length};out.soundCD[side]=6;}
  return {...pos,stand:out,echoEvent:null};
 }
 function echoActions(pos){
  const st=pos.stand,side=+!pos.w;if(st?.type[side]!=='echoes'||st.handFree)return [];
  const out=[],k=pos.b.indexOf(pos.w?'K':'k');
- if(!st.freezeCD[side])for(let a=0;a<64;a++)if(pos.b[a]!=='.'&&white(pos.b[a])!==pos.w&&st.frozen[a]===undefined&&!tuskGolden(pos,a))out.push({echo:'freeze',a,z:a,p:''});
- if(!st.soundCD[side])for(let a=0;a<64;a++)if(pos.b[a]==='.'&&!st.traps[a]&&Math.max(Math.abs((k>>3)-(a>>3)),Math.abs(k%8-a%8))<=2)for(const echo of ['whoosh','burn'])if(Object.values(st.traps).filter(t=>t.owner===side&&t.kind===echo).length<2)out.push({echo,a,z:a,p:''});
- return check(pos)?out.filter(m=>checkedFreeReply(pos,apply(pos,m))):moves(pos).some(x=>inGravity(pos,x))?out:[];
+ if(!st.freezeCD[side])for(let a=0;a<64;a++)if(pos.b[a]!=='.'&&pos.b[a].toLowerCase()!=='k'&&white(pos.b[a])!==pos.w&&st.frozen[a]===undefined&&!tuskGolden(pos,a))out.push({echo:'freeze',a,z:a,p:''});
+ if(!st.soundCD[side])for(let a=0;a<64;a++)if(pos.b[a]==='.'&&!st.traps[a]&&Math.max(Math.abs((k>>3)-(a>>3)),Math.abs(k%8-a%8))<=2)for(const echo of ['whoosh','burn'])out.push({echo,a,z:a,p:''});
+ if(check(pos))return out.filter(m=>checkedFreeReply(pos,apply(pos,m)));
+ if(!moves(pos).some(x=>inGravity(pos,x)))return [];
+ return out.filter(m=>m.echo!=='whoosh'||echoOrderedTraps(st,side,m.echo).length<2||checkedFreeReply(pos,apply(pos,m)));
 }
 function echoPath(a,z,jump=false){
  const dr=(z>>3)-(a>>3),dc=z%8-a%8;
  if(jump||(!dr&&!dc)||dr&&dc&&Math.abs(dr)!==Math.abs(dc))return [z];
  return Array.from({length:Math.max(Math.abs(dr),Math.abs(dc))},(_,i)=>a+(i+1)*(8*Math.sign(dr)+Math.sign(dc)));
 }
-function echoImpact(pos,m){if(m.hd||m.sm)return null;
+function echoBlocksRay(pos,cell,attackerWhite){const trap=pos.stand?.traps?.[cell];return trap?.kind==='whoosh'&&trap.owner!==+!attackerWhite;}
+function echoImpact(pos,m){if(m.hd||m.sm||m.echoGuardResolved)return null;
  const traps=pos.stand?.traps;if(m.tusk||m.zip||!traps||!Object.keys(traps).length||m.cd||m.hand||m.echo||m.stop||m.swap||m.finger||m.echoReplay)return null;
  const piece=scrType(pos,m.a),side=+!pos.w,wall=barrier(pos,m);
  const legs=m.via===undefined?[[m.a,m.z]]:[[m.a,m.via],[m.via,m.z]];
@@ -879,6 +883,14 @@ function echoImpact(pos,m){if(m.hd||m.sm)return null;
    const trap=traps[cell];if(!trap||trap.owner===side)continue;
    if(trap.kind==='whoosh'||(trap.kind==='burn'&&j===legs.length-1&&cell===m.z)){
     const move={...m,z:cell,p:trap.kind==='whoosh'?'':m.p};if(j===0&&m.via!==undefined){delete move.via;move.echoErased=true;}
+    // Resolve a protected landing without ever overwriting the defender.
+    if(trap.kind==='whoosh'&&pos.b[cell]!=='.'&&white(pos.b[cell])!==pos.w){
+     const board=j===0?pos.b:midpoint(pos,m.a,m.via).b;
+     const dr=Math.sign((from>>3)-(cell>>3)),dc=Math.sign(from%8-cell%8);let stop=from;
+     for(let n=1;n<=2;n++){const r=(cell>>3)+dr*n,c=cell%8+dc*n;if(!inside(r,c))break;const dest=r*8+c;if(dest!==from&&board[dest]!=='.')break;stop=dest;}
+     move.z=stop;move.echoGuardResolved=true;move.p=board[from].toLowerCase()==='p'&&(pos.w?stop<8:stop>=56)?'q':'';
+     return {kind:'whoosh',cell,from,stop,guard:true,move};
+    }
     return {kind:trap.kind,cell,from,move};
    }
   }
@@ -900,7 +912,9 @@ function echoFinish(pos,m,next,hit){
  // The selected piece is locked for its next turn; then the mark expires.
  const push=fingerPushMap(pos,m);for(const [i,owner] of Object.entries(st.frozen)){const z=push[i]??+i;if(owner===side&&(push[i]!==undefined?next.b[z]!=='.'&&white(next.b[z])===white(pos.b[i]):next.b[z]===pos.b[i])&&!captureSquares(pos,m).includes(Number(i)))out.frozen[z]=owner;}
  if(!hit)return next;
- const {cell,from,kind}=hit;delete out.traps[cell];const piece=next.b[cell];let stop=cell;
+ const {cell,from,kind}=hit,owner=out.traps[cell]?.owner;delete out.traps[cell];echoOrderedTraps(out,owner,kind).forEach(([i,t],order)=>{out.traps[i]={...t,order};});
+ if(hit.guard){next.ep=-1;next.echoEvent={kind,cell,from,stop:next.b[hit.stop]!=='.'&&white(next.b[hit.stop])===pos.w?hit.stop:-1,move:hit.move,guard:true};return next;}
+ const piece=next.b[cell];let stop=cell;
  if(piece!=='.'&&white(piece)===pos.w){
   if(kind==='burn'){next.b[cell]='.';stop=-1;next.half=0;}
   else{
@@ -1230,7 +1244,7 @@ function actions(pos){const ms=moves(pos);if(!pos.stand)return ms;if(pos.stand.s
  return legal}
 function applyBase(pos,m){if(m.hand)return handPosition(pos,m);if(m.arm!==undefined)pos=armed(pos,m.arm);if(m.mark!==undefined||m.shift)pos=moonPrepare(pos,m);
  const special=m.via!==undefined,mid=special?midpoint(pos,m.a,m.via):null;
- const wall=barrier(pos,m);const next=wall?deflect(pos,m,wall):special?plainMove(mid,{a:m.via,z:m.z,p:''}):m.finger?fingerRaw(pos,m):plainMove(pos,m);
+ const wall=barrier(pos,m);const next=wall?deflect(pos,m,wall):special?plainMove(mid,{a:m.via,z:m.z,p:'',echoGuardResolved:m.echoGuardResolved}):m.finger?fingerRaw(pos,m):plainMove(pos,m);
  if(!pos.stand)return next;
  if(special&&!wall)next.half=(pos.b[m.via]!=='.'||(m.z!==m.a&&mid.b[m.z]!=='.'))?0:pos.half+1;
  const side=+!pos.w;next.stand={...pos.stand,handFree:false};for(const [field,used,cost] of [['erase',special||m.echoErased,8],['vision',m.epitaph,4],['travel',m.travel,5],['love',false,0],['closure',false,0],['deletion',false,0],['finger',!!m.finger,6],['stop',!!m.stop,10]]){
@@ -1240,12 +1254,12 @@ function applyBase(pos,m){if(m.hand)return handPosition(pos,m);if(m.arm!==undefi
 const pathName=m=>m.hd?m.hd==='command'?'Command Writing · '+sq(m.z):'Memory Removal':m.sm?(m.sm==='dino'?'Dinosaur Transformation · '+sq(m.a):m.sm==='tail'?'Tail Punch · '+sq(m.a)+' ⇢ '+sq(m.z)+' → '+sq(m.to):'Dinosaur Spawn · '+sq(m.z)):m.tusk?({nail:'Nail Shot',hole:'Chasing Holes',hide:'Spatial Wormhole',emerge:'Wormhole Shot',ghostmove:'Wormhole Move',gold:'Golden Rotation',goldhole:'Golden Rotation Chase',pawnbuff:'Spin · Pawn boost',goldbuff:'Golden Rotation · '+(m.form==='n'?'Knight':'Bishop')})[m.tusk]+' · '+sq(m.a)+' → '+sq(m.z):m.zip?(m.zip==='phase'?'Zipper Separation':m.zip==='enter'?'Zipper Stowaway':sq(m.a)+' → '+sq(m.z)):m.cd?(m.cd==='restore'?'Restoration':'Reconstruction')+' · '+sq(m.z):m.swap?'Soul Exchange · '+(m.swap==='own'?'Allied':'Enemy'):m.moody?m.moody==='rebroadcast'?'Chronological Rebroadcasting · '+sq(m.a)+(m.dead!==undefined?' (echo)':''):'Playback Controls · '+sq(m.a)+' → '+sq(m.z):m.stop?'Time Stop':m.finger?'Star Finger · '+sq(m.z):m.echo?(m.echo==='freeze'?'Three Freeze':m.echo==='whoosh'?'Whoosh':'Sizzle')+' '+sq(m.a):m.hand==='delete'?'Erase '+sq(m.a):m.hand==='pull'?sq(m.a)+' → '+sq(m.z)+' ('+sq(m.anchor)+')':sq(m.a)+(m.via!==undefined?' → '+sq(m.via):'')+' → '+sq(m.z)+(m.p?'='+m.p.toUpperCase():'');
 
 function plainMove(s,m){
- const {a,z,p}=m,b=s.b.slice(),piece=b[a],type=scrType(s,a),capture=b[z]!=='.'||type==='p'&&z===s.ep&&a%8!==z%8;
- b[a]='.';if(type==='p'&&piece.toLowerCase()==='p'&&z===s.ep&&a%8!==z%8)b[(a>>3)*8+z%8]='.';
+ const {a,z,p}=m,b=s.b.slice(),piece=b[a],type=scrType(s,a),capture=a!==z&&b[z]!=='.'||!m.echoGuardResolved&&type==='p'&&z===s.ep&&a%8!==z%8;
+ b[a]='.';if(!m.echoGuardResolved&&type==='p'&&piece.toLowerCase()==='p'&&z===s.ep&&a%8!==z%8)b[(a>>3)*8+z%8]='.';
  b[z]=p?(s.w?p.toUpperCase():p):piece;
- if(!m.travel&&piece.toLowerCase()==='k'&&Math.abs(z-a)===2){const h=z>a?a+3:a-4;b[(a+z)/2]=b[h];b[h]='.'}
+ if(!m.echoGuardResolved&&!m.travel&&piece.toLowerCase()==='k'&&Math.abs(z-a)===2){const h=z>a?a+3:a-4;b[(a+z)/2]=b[h];b[h]='.'}
  let rights=s.rights;for(const [i,chars] of [[0,'q'],[4,'kq'],[7,'k'],[56,'Q'],[60,'KQ'],[63,'K']])if(i===a||i===z)for(const ch of chars)rights=rights.replace(ch,'');
- return {b,w:!s.w,rights,ep:type==='p'&&piece.toLowerCase()==='p'&&Math.abs(z-a)===16&&(!s.stand?.tusk?.marks[a]?.stride||((a>>3)===(s.w?6:1)&&s.b[(a+z)/2]==='.'))?(a+z)/2:-1,half:capture||type==='p'?0:s.half+1};
+ return {b,w:!s.w,rights,ep:!m.echoGuardResolved&&type==='p'&&piece.toLowerCase()==='p'&&Math.abs(z-a)===16&&(!s.stand?.tusk?.marks[a]?.stride||((a>>3)===(s.w?6:1)&&s.b[(a+z)/2]==='.'))?(a+z)/2:-1,half:capture||type==='p'?0:s.half+1};
 }
 function moves(s,allowIntermediate=false){
  const out=[],b=s.b;if(s.stand?.scary?.pending)return [];
@@ -1531,7 +1545,7 @@ async function reverseRecordedMove(pos,m,after,token){if(m.hd)return true;if(m.t
   const old=zipState(pos),side=+!pos.w,ph=old.phase[side];
   if(m.zip==='step'&&ph&&scrViewer()===side){dustFrame(pos);const ghost=boardTile(ph.at)?.querySelector('.zipGhost');const sign=flipped?-100:100;dustMotion(ghost,[{transform:'translate('+((m.z%8-ph.at%8)*sign)+'%,'+(((m.z>>3)-(ph.at>>3))*sign)+'%)'},{transform:'translate(0,0)'}],850);await fxWait(940);return token===epoch;}
   return recoverForRewind(pos,pos.b.flatMap((p,i)=>p!=='.'&&p!==after.b[i]?[i]:[]),token);
- }if(m.cd==='restore'||m.swap)return recoverForRewind(pos,[],token);if(m.cd==='reconstruct')return reverseLeg(pos,after,{...m,travel:true},token);if(m.echo||m.stop)return recoverForRewind(pos,[],token);if(m.finger)return recoverForRewind(pos,[m.z],token);const hit=echoImpact(pos,m);if(hit){const next=apply(pos,m),event=next.echoEvent;if(event?.stop>=0&&event.stop!==event.cell){if(!await reverseLeg(rawAfterMove(pos,event.move),next,{a:event.cell,z:event.stop,p:'',travel:true},token))return false;}return reverseRecordedMove(pos,{...event.move,echoReplay:true},rawAfterMove(pos,event.move),token);}if(m.hand==='delete')return recoverForRewind(pos,[m.a],token);
+ }if(m.cd==='restore'||m.swap)return recoverForRewind(pos,[],token);if(m.cd==='reconstruct')return reverseLeg(pos,after,{...m,travel:true},token);if(m.echo||m.stop)return recoverForRewind(pos,[],token);if(m.finger)return recoverForRewind(pos,[m.z],token);const hit=echoImpact(pos,m);if(hit){const next=apply(pos,m),event=next.echoEvent;if(event?.guard)return recoverForRewind(pos,[],token);if(event?.stop>=0&&event.stop!==event.cell){if(!await reverseLeg(rawAfterMove(pos,event.move),next,{a:event.cell,z:event.stop,p:'',travel:true},token))return false;}return reverseRecordedMove(pos,{...event.move,echoReplay:true},rawAfterMove(pos,event.move),token);}if(m.hand==='delete')return recoverForRewind(pos,[m.a],token);
  const wall=barrier(pos,m);if(wall)return reverseLeg(pos,after,{a:m.a,z:wall.stop,p:'',travel:true},token);if(m.via===undefined)return reverseLeg(pos,after,m,token);
  const mid=midpoint(pos,m.a,m.via);
  if(!await reverseLeg({...mid,stand:pos.stand},after,{a:m.via,z:m.z,p:''},token))return false;
@@ -1821,7 +1835,7 @@ function echoHUD(idx,ctl){
  $('visionBtn').hidden=$('eraseBtn').hidden=true;
  for(const [id,field,tag,label] of [['echoFreeze','freezeCD','freeze','Three Freeze'],['echoSound','soundCD','trap','Sound Manifestation']]){const b=$(id),cd=s.stand[field][idx];b.textContent=label+' · '+(cd||tr('Ready'));b.disabled=!ctl||!!cd||!legal.some(m=>tag==='freeze'?m.echo==='freeze':['whoosh','burn'].includes(m.echo));b.setAttribute('aria-pressed',String(echoMode===tag));b.title=label+' · '+(tag==='freeze'?7:6)+' turns · Free action';}
  for(const [id,kind] of [['echoWhoosh','whoosh'],['echoBurn','burn']])$(id).disabled=!ctl||!legal.some(m=>m.echo===kind&&m.a===echoCell);
- for(const [id,kind,label] of [['echoWhoosh','whoosh','Whoosh'],['echoBurn','burn','Sizzle']])$(id).textContent=label+' · '+Object.values(s.stand.traps).filter(t=>t.owner===idx&&t.kind===kind).length+'/2';
+ for(const [id,kind,label] of [['echoWhoosh','whoosh','Whoosh'],['echoBurn','burn','Sizzle']]){const count=echoOrderedTraps(s.stand,idx,kind).length,b=$(id);b.textContent=label+' · '+count+'/2';b.title=count>=2?({uk:'Нова пастка замінить найстарішу',en:'New trap replaces the oldest',pl:'Nowa pułapka zastąpi najstarszą',ru:'Новая ловушка заменит старейшую'}[pref.lang]||'New trap replaces the oldest'):label;}
  $('powerNote').textContent=fxLabel|| (echoMode==='freeze'?tr('Choose an enemy piece to freeze.'):echoMode==='trap'?tr(echoCell===null?'Choose an empty square within two squares of your king.':'Choose a trap.'):s.stand.handFree&&idx===+!s.w?tr('Ability used. Make your move.'):tr('Echoes: one free ability per turn.'));
 }
 for(const [id,tag] of [['echoFreeze','freeze'],['echoSound','trap']])$(id).onclick=()=>{if($(id).disabled)return;clearHint();selection=null;echoMode=echoMode===tag?'':tag;echoCell=null;draw();};
@@ -1829,7 +1843,8 @@ function echoPick(i){if(echoMode==='freeze'){const m=legal.find(m=>m.echo==='fre
 for(const [id,kind] of [['echoWhoosh','whoosh'],['echoBurn','burn']])$(id).onclick=()=>{const m=legal.find(m=>m.echo===kind&&m.a===echoCell);if(m&&!$(id).disabled){echoMode='';echoCell=null;submit(m);}};
 async function animateEcho(before,m,next,token){
  fxActive=true;busy=true;
- if(m.echo){fxLabel=m.echo==='freeze'?'THREE FREEZE':'Sound Manifestation';draw(null,next);fxBanner(fxLabel);if(m.echo==='freeze'){echoVoice('freeze');const tile=boardTile(m.a);tile?.classList.add('echoPulse');}await fxWait(m.echo==='freeze'?600:240);}
+ if(m.echo){fxLabel=m.echo==='freeze'?'THREE FREEZE':'Sound Manifestation';fxBanner(fxLabel);if(m.echo==='freeze'){draw(null,next);echoVoice('freeze');boardTile(m.a)?.classList.add('echoPulse');await fxWait(600);}else{const removed=echoOrderedTraps(before.stand,+!before.w,m.echo).filter(([cell])=>!next.stand.traps[cell]);if(removed.length){draw(null,before);for(const [cell] of removed){const tile=boardTile(+cell),mark=tile?.querySelector('.echoTrap');dustMotion(mark,[{opacity:1,transform:'scale(1)',filter:'brightness(1)'},{opacity:.85,transform:'scale(1.2) rotate(-5deg)',filter:'brightness(1.5)',offset:.38},{opacity:0,transform:'scale(.25) translateY(-35%)',filter:'blur(3px)'}],460);}await fxWait(470);if(token!==epoch)return false;}draw(null,next);const mark=boardTile(m.a)?.querySelector('.echoTrap');dustMotion(mark,[{opacity:0,transform:'scale(.25) rotate(12deg)',filter:'brightness(1.8)'},{opacity:1,transform:'scale(1.18)',offset:.7},{opacity:1,transform:'scale(1)',filter:'brightness(1)'}],350);await fxWait(360);}}
+ else if(next.echoEvent?.guard){const e=next.echoEvent;fxLabel='WHOOSH';draw(null,next);const target=boardTile(e.cell),landing=boardTile(e.stop),piece=landing?.querySelector('.piece');const sign=flipped?-100:100;const offset=a=>'translate('+((a%8-e.stop%8)*sign)+'%,'+(((a>>3)-(e.stop>>3))*sign)+'%)';const contact='translate('+((e.cell%8-e.stop%8)*sign*.86)+'%,'+(((e.cell>>3)-(e.stop>>3))*sign*.86)+'%)';if(landing)landing.style.zIndex=12;if(piece)dustMotion(piece,[{transform:offset(e.from),offset:0},{transform:contact,offset:.46},{transform:'translate(0,0)',offset:1}],850);await fxWait(360);if(token!==epoch)return false;fxBanner(fxLabel);echoVoice('whoosh');target?.classList.add('echoWindFx');await fxWait(530);}
  else{const e=next.echoEvent,raw=rawAfterMove(before,e.move),visual={...raw,stand:before.stand};fxLabel=e.kind==='burn'?'SIZZLE':'WHOOSH';draw(m.travel?null:e.move,visual);await fxWait(m.travel?100:300);if(token!==epoch)return false;fxBanner(fxLabel);echoVoice(e.kind);const tile=boardTile(e.cell);tile?.classList.add(e.kind==='burn'?'echoFireFx':'echoWindFx');const piece=tile?.querySelector('.piece');if(e.kind==='burn'){dustMotion(piece,[{opacity:1,filter:'brightness(1)'},{opacity:1,filter:'brightness(2) sepia(1) saturate(5)'},{opacity:0,transform:'scale(.55)'}],600);}else if(e.stop>=0){const sign=flipped?-100:100,dx=(e.stop%8-e.cell%8)*sign,dy=((e.stop>>3)-(e.cell>>3))*sign;tile.style.zIndex=10;dustMotion(piece,[{transform:'translate(0,0)'},{transform:'translate('+dx+'%,'+dy+'%)'}],530);}await fxWait(650);}
  if(token!==epoch)return false;fxActive=false;busy=false;fxLabel='';return true;
 }
@@ -1936,8 +1951,8 @@ gravityShift:['Gravity Shift','free','Choose a direction and restrict the oppone
 handPull:['Instant Closure','free','Choose a friendly anchor and pull an enemy piece one square toward it, to an empty square. The king may only be pulled to safety.','Вибери свою фігуру й притягни ворожу на одну клітинку в її бік. Клітинка має бути вільною, а для короля — безпечною.','Выбери свою фигуру и подтяни вражескую на одну клетку к ней. Клетка должна быть свободной, для короля — безопасной.','Wybierz własną figurę i przyciągnij przeciwnika o jedno wolne pole w jej stronę. Król musi pozostać bezpieczny.'],
 handDelete:['Complete Deletion','free','Remove any non-king piece adjacent to your king, including a friendly piece.','Видали будь-яку фігуру поруч зі своїм королем, навіть свою, крім королів.','Удали любую фигуру рядом со своим королём, даже свою, кроме королей.','Usuń dowolną figurę obok swojego króla, także własną, z wyjątkiem królów.'],
 echoFreeze:['Three Freeze','free','Freeze one enemy non-king piece so it cannot move on its next turn.','Заморозь ворожу фігуру, крім короля, на її наступний хід.','Заморозь вражескую фигуру, кроме короля, на её следующий ход.','Zamroź figurę przeciwnika, poza królem, na jego następną turę.'],
-echoSound:['Sound Manifestation','free','Place a trap within two squares of your king: Whoosh pushes an enemy away; Sizzle removes it. Maximum two of each trap.','Постав пастку в радіусі двох клітинок від короля: Whoosh відкидає ворога, Sizzle знищує. Максимум дві пастки кожного типу.','Поставь ловушку в радиусе двух клеток от короля: Whoosh отталкивает врага, Sizzle уничтожает. Максимум две каждого типа.','Ustaw pułapkę do dwóch pól od króla: Whoosh odpycha wroga, Sizzle usuwa go. Maksymalnie dwie każdego typu.'],
-echoWhoosh:['Whoosh','free','A single-use trap that pushes an entering enemy piece away.','Одноразова пастка, що відкидає ворожу фігуру, яка на неї стала.','Одноразовая ловушка, отталкивающая наступившую на неё фигуру.','Jednorazowa pułapka odpychająca wchodzącą figurę wroga.'],
+echoSound:['Sound Manifestation','free','Place a trap within two squares of your king: Whoosh repels enemies, protects an allied piece on the trap from capture, and blocks enemy sliding checks. Sizzle removes an entering enemy. Maximum two of each trap; placing a third replaces the oldest trap of that type.','Постав пастку в радіусі двох клітинок від короля: Whoosh відкидає ворога, рятує союзну фігуру на пастці від взяття та перекриває лінійний шах. Sizzle знищує ворога. Максимум дві пастки кожного типу. Третя замінює найстарішу пастку цього слова.','Поставь ловушку в радиусе двух клеток от короля: Whoosh отталкивает врага, Sizzle уничтожает. Максимум две каждого типа. Третья заменяет самую старую ловушку этого слова.','Ustaw pułapkę do dwóch pól od króla: Whoosh odpycha wroga, chroni sojuszniczą figurę na pułapce przed zbiciem i blokuje szach wzdłuż linii. Sizzle usuwa wroga. Maksymalnie dwie każdego typu. Trzecia zastępuje najstarszą pułapkę tego słowa.'],
+echoWhoosh:['Whoosh','free','A single-use trap that repels an enemy, saves an allied piece standing on it from capture, and blocks sliding checks.','Одноразова пастка, яка відкидає ворога, захищає союзну фігуру на ній від взяття та перекриває лінійний шах.','Одноразовая ловушка, отталкивающая врага, защищающая союзную фигуру на ней от взятия и блокирующая линейный шах.','Jednorazowa pułapka odpychająca wroga, chroniąca własną figurę na niej przed zbiciem i blokująca szach wzdłuż linii.'],
 echoBurn:['Sizzle','free','A single-use trap that removes an entering enemy non-king piece.','Одноразова пастка, що знищує ворожу фігуру, крім короля.','Одноразовая ловушка, уничтожающая фигуру врага, кроме короля.','Jednorazowa pułapka usuwająca wchodzącą figurę wroga, poza królem.'],
 starFinger:['Star Finger','move','Push a friendly piece one or two squares away from your king, including a chain of pieces, or capture an enemy two squares away.','Відштовхни свою фігуру за 1–2 клітинки від короля (можна ланцюжком) або захопи ворога на відстані двох клітинок.','Оттолкни свою фигуру в 1–2 клетках от короля (возможна цепочка) или возьми врага в двух клетках.','Odepchnij własną figurę 1–2 pola od króla (także łańcuch figur) albo zbij wroga oddalonego o dwa pola.'],
 starStop:['Time Stop','free','Take up to four moves in stopped time, moving each piece only once and making at most one capture.','Зроби до чотирьох рухів у зупиненому часі: кожною фігурою лише раз, максимум одне захоплення.','Сделай до четырёх движений в остановленном времени: каждой фигурой один раз, максимум одно взятие.','Wykonaj do czterech ruchów w zatrzymanym czasie: każdą figurą raz, maksymalnie jedno bicie.'],
@@ -2463,7 +2478,7 @@ const standCards=[
  ['requiem','Jean Pierre Polnareff','#4a405f','#605370',[4,3,5,5,4],'https://static.jojowiki.com/images/archive/d/d3/20210714115831%21Chariot_Requiem_Render.png','https://jojowiki.com/Chariot_Requiem'],
  ['diamond','Josuke Higashikata','#397c9b','#5295ad',[2,4,3,3,2] ,'https://static.jojowiki.com/images/thumb/2/2f/latest/20250929180059/OraDora_Crazy_Diamond_1.png/934px-OraDora_Crazy_Diamond_1.png','https://jojowiki.com/Crazy_Diamond'],
  ['sticky','Bruno Bucciarati','#2f568d','#407bb0',[4,4,5,5,4],'https://static.jojowiki.com/images/9/9e/latest/20250929180000/OraDora_Sticky_Fingers_1.png','https://jojowiki.com/Sticky_Fingers'],
- ['moody','Leone Abbacchio','#684597','#865eb0',[4,4,5,5,4],'https://static.jojowiki.com/images/2/23/latest/20231213215815/Moody_Blues_ASBR_Render.png','https://jojowiki.com/Moody_Blues'],
+ ['moody','Leone Abbacchio','#684597','#865eb0',[4,4,5,5,4],'https://static.jojowiki.com/images/thumb/6/65/latest/20200818060933/MoodyBluesFullReveal.jpg/1200px-MoodyBluesFullReveal.jpg','https://jojowiki.com/Moody_Blues'],
  ['tusk','Johnny Joestar','#b04b88','#d16caa',[5,4,5,5,5],'https://static.jojowiki.com/images/4/4f/latest/20220427004305/Tusk_ACT4_EOH.png','https://jojowiki.com/Tusk'],
  ['heaven','Rohan Kishibe','#88854a','#a4a45e',[3,3,5,5,4] ,'https://static.jojowiki.com/images/8/85/latest/20220312044130/Heaven%27s_Door_ASB.png',"https://jojowiki.com/Heaven%27s_Door"],
  ['scary','Diego Brando','#267f83','#39999c',[4,3,4,4,3] ,'https://static.jojowiki.com/images/4/4f/latest/20240722090407/Scary_Monsters_EoH.png','https://jojowiki.com/Scary_Monsters']
