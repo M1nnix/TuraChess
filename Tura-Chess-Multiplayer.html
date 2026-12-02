@@ -2978,10 +2978,27 @@ if(location.protocol!=='file:')syncProfile().catch(()=>{});
  function theme(){const st=getComputedStyle(document.body),light=st.getPropertyValue('--light').trim()||'#e7d8b7',dark=st.getPropertyValue('--dark').trim()||'#79907b',key=light+dark;if(key===lastTheme)return;lastTheme=key;layer.querySelector('.eraseLight').setAttribute('fill',light);layer.querySelectorAll('.eraseDark').forEach(e=>e.setAttribute('fill',dark));}
  const smooth=t=>t*t*(3-2*t);
  function render(v){
-  for(const {p,group,face,side,gloss} of slabs){const crack=Math.min(1,v/.22),q=smooth(Math.max(0,Math.min(1,(v-.13-p.lag)/(.87-p.lag))));const sc=1+(p.scale-1)*q;group.setAttribute('transform',`translate(${p.dx*q} ${p.dy*q}) translate(${p.x} ${p.y}) rotate(${p.rot*q}) scale(${sc}) translate(${-p.x} ${-p.y})`);face.setAttribute('stroke-width',(.12+.43*crack).toFixed(3));side.setAttribute('opacity',q.toFixed(3));gloss.setAttribute('stroke-opacity',(.18*crack+.35*Math.sin(Math.PI*crack)).toFixed(3));}
+  for(const {p,group,face,side,gloss} of slabs){
+   // First crack the intact floor, then eject entire slabs into space.
+   const crack=smooth(Math.max(0,Math.min(1,v/.19)));
+   const delay=.16+p.lag*.65;
+   const q=Math.max(0,Math.min(1,(v-delay)/(.98-delay)));
+   const travel=q*q*(2.15-.95*q);
+   const angle=Math.atan2(p.y-50,p.x-50);
+   const distance=108+Math.hypot(p.x-50,p.y-50)*.35;
+   const tx=Math.cos(angle)*distance*travel,ty=Math.sin(angle)*distance*travel;
+   const sc=1-.48*q,rotation=(p.rot*4+(p.rot<0?-14:14))*q;
+   const opacity=1-smooth(Math.max(0,Math.min(1,(q-.67)/.33)));
+   group.setAttribute('transform',`translate(${tx} ${ty}) translate(${p.x} ${p.y}) rotate(${rotation}) scale(${sc}) translate(${-p.x} ${-p.y})`);
+   group.setAttribute('opacity',opacity.toFixed(4));
+   group.setAttribute('visibility',v>=.98?'hidden':'visible');
+   face.setAttribute('stroke-width',(.08+.68*crack).toFixed(3));
+   side.setAttribute('opacity',Math.min(1,q*5).toFixed(3));
+   gloss.setAttribute('stroke-opacity',(.52*crack*(1-q)).toFixed(3));
+  }
  }
  function attach(){if(!layer)makeFloor();if(layer.parentNode!==board)board.append(layer);board.classList.add('eraseFloorActive');theme();}
- function tick(now){frame=0;const dur=target?650:470,t=reduced.matches?1:Math.min(1,(now-started)/dur);progress=from+(target-from)*smooth(t);render(progress);if(t<1)frame=requestAnimationFrame(tick);else if(!target){layer?.remove();board.classList.remove('eraseFloorActive');}}
+ function tick(now){frame=0;const dur=target?1050:620,t=reduced.matches?1:Math.min(1,(now-started)/dur);progress=from+(target-from)*smooth(t);render(progress);if(t<1)frame=requestAnimationFrame(tick);else if(!target){layer?.remove();board.classList.remove('eraseFloorActive');}}
  function sync(){const active=!arena.hidden&&(document.body.classList.contains('erasing')||document.body.classList.contains('landing'));const next=active?1:0;if(active||progress>0||frame){attach();}if(next!==target){from=progress;target=next;started=performance.now();if(frame)cancelAnimationFrame(frame);frame=requestAnimationFrame(tick);}else if(active){render(progress);}}
  new MutationObserver(sync).observe(document.body,{attributes:true,attributeFilter:['class','data-theme']});new MutationObserver(sync).observe(board,{childList:true});new MutationObserver(sync).observe(arena,{attributes:true,attributeFilter:['hidden']});
  sync();
