@@ -778,7 +778,17 @@ function rewound(pos,side){
 }
 function captureSquares(pos,m){if(m.bb||m.ge||geDelayed(pos,m))return [];if(m.wou||m.hd||m.sm)return [];if(m.tusk)return !tuskLoveShot(pos,m)&&(tuskRepeatHit(pos,m)||m.tusk==='ghostmove'&&pos.b[m.z]!=='.')?[m.z]:[];if(m.moody)return [];if(m.zip){const ph=zipState(pos).phase[+!pos.w];return (m.zip==='exit'||m.zip==='step'&&ph?.left===1&&ph.piece.toLowerCase()!=='k')&&pos.b[m.z]!=='.'?[m.z]:[]}if(m.cd||m.echo||m.stop||m.swap)return [];const hit=echoImpact(pos,m);if(hit?.kind==='whoosh')m=hit.move;if(m.finger)return white(pos.b[m.z])===pos.w||barrier(pos,m)?[]:[m.z];if(m.hand)return m.hand==='delete'&&white(pos.b[m.a])!==pos.w?[m.a]:[];const wall=barrier(pos,m);if(wall)return m.via!==undefined&&wall.a===m.via&&pos.b[m.via]!=='.'?[m.via]:[];const out=[];if(m.via!==undefined&&pos.b[m.via]!=='.')out.push(m.via);if(m.z!==m.a&&m.z!==m.via&&pos.b[m.z]!=='.'&&(!m.echoGuardResolved||white(pos.b[m.z])!==pos.w))out.push(m.z);if(!m.echoGuardResolved&&scrType(pos,m.a)==='p'&&pos.b[m.a].toLowerCase()==='p'&&pawnEP(pos,m.a,m.z)&&m.a%8!==m.z%8)out.push((m.a>>3)*8+m.z%8);return out}
 function bombHit(pos,m){if(m.bb||m.ge||geDelayed(pos,m))return null;if(m.wou||m.hd||m.tusk||m.moody||m.hand||m.echo||m.stop||m.swap)return null;const marks=pos.stand?.mines[+pos.w];return marks?.length?captureSquares(pos,m).find(i=>marks.includes(i))??null:null}
-function dustTrigger(pos,m,next){return tuskReady(pos)?'':tuskRawDust(pos,m,next);}
+function dustAgeLoss(pos,next){
+ return next?.bbDeaths?.find(x=>'qrbn'.includes(x.piece.toLowerCase())&&hasPower(pos.stand?.type[+!white(x.piece)],'dustStatus')&&!pos.stand.dust[+!white(x.piece)])
+}
+function dustOwner(pos,next){
+ const loss=dustAgeLoss(pos,next);
+ return loss?+!white(loss.piece):+pos.w
+}
+function dustTrigger(pos,m,next){
+ if(dustAgeLoss(pos,next))return 'Piece captured';
+ return tuskReady(pos)?'':tuskRawDust(pos,m,next)
+}
 function tuskRawDust(pos,m,next){
  const side=+pos.w;
  if(!hasPower(pos.stand?.type[side],'dustStatus')||pos.stand.dust[side])return '';
@@ -837,7 +847,7 @@ function dustPieceMap(pos,m,next){
  return map;
 }
 function dustRetaliation(before,m,next,history,recorded,restoreIndex,position){
- const defender=!before.w,states=[...history,before,next],moves=[...recorded,m];
+ const defender=!dustOwner(before,next),states=[...history,before,next],moves=[...recorded,m];
  const complete=recorded.length===history.length;
  const maps=new Map(),getMap=i=>{if(!maps.has(i))maps.set(i,dustPieceMap(states[i],complete?moves[i]:null,states[i+1]));return maps.get(i);};
  let hit=null;
@@ -871,7 +881,7 @@ function dustRetaliation(before,m,next,history,recorded,restoreIndex,position){
  return {a:candidates[(seed>>>0)%candidates.length],kind:'pawn'};
 }
 function completeDustRewind(before,m,next,history,recorded=[]){
- const side=+before.w,target=rewindTarget(before,history,recorded);
+ const side=dustOwner(before,next),target=rewindTarget(before,history,recorded);
  // The turn in the restored position may belong to either player; the defender owns BTD.
  const position=rewound(target.position,side);
  // Bites the Dust restores the position, but cannot refund a once-per-game clone.
@@ -1431,7 +1441,7 @@ function echoImpact(pos,m){if(m.bb||m.ge||geDelayed(pos,m))return null;if(m.hd||
 function echoCastleBlocked(pos,m){
  if(m.travel||m.via!==undefined||pos.b[m.a].toLowerCase()!=='k'||Math.abs(m.z-m.a)!==2)return false;
  const rook=m.z>m.a?m.a+3:m.a-4,side=+!pos.w;
- if(pos.stand?.frozen?.[rook]!==undefined)return true;
+ if(!m.bbLeap&&(pos.stand?.frozen?.[rook]!==undefined||!tuskRange(pos,rook,(m.a+m.z)/2)))return true;
  // Do not allow compound castling through an opponent's active trap.
  return [...echoPath(m.a,m.z),...echoPath(rook,(m.a+m.z)/2)].some(i=>{const t=pos.stand?.traps?.[i];return t&&t.owner!==side&&(t.kind==='whoosh'||i===m.z||i===(m.a+m.z)/2);});
 }
@@ -1519,8 +1529,24 @@ function scrFinish(pos,m,next,tick=next.w!==pos.w){
 // The worker and timeout fallback may simulate a pawn loss but never receive
 // the game's actual Love Train draw. All real moves use the original state.
 function botSearchPosition(s){
+ const side=+!s.w;
+ if(s.stand?.heaven?.hidden[side]){
+  const heaven=hdCopy(s.stand.heaven);heaven.hidden[side]=null;
+  const {geDone,geQueued,bbDeaths,wouEvents,echoEvent,tuskChases,...view}=s;
+  s={...view,b:hdVisualBoard(s,side),ep:-1,stand:{...s.stand,heaven}}
+ }
  if(!s.stand?.type.some(t=>hasPower(t,'loveBadge')))return s;
  return {...s,stand:{...s.stand,seed:Math.floor(Math.random()*4294967296)}}
+}
+function botFallback(s,legal){
+ const view=scrBotView(botSearchPosition(s));
+ if(!s.stand?.heaven?.hidden[+!s.w])return botEmergency(view,legal);
+ let candidates=[];
+ try{candidates=actions(view).filter(m=>legal.some(x=>same(x,m)))}catch{}
+ const chosen=candidates.length?botEmergency(view,candidates):null;
+ if(chosen)return legal.find(x=>same(x,chosen));
+ const regular=legal.filter(m=>!freeAction(m)),pool=regular.length?regular:legal;
+ return pool[Math.floor(Math.random()*pool.length)]
 }
 function scrBotView(s){if(!s.stand||!Object.keys(s.stand.swaps||{}).length)return s;const side=+!s.w,swaps=Object.fromEntries(Object.entries(s.stand.swaps).filter(([i,r])=>r.owner===side||r.known||white(s.b[i])===s.w));return {...s,stand:{...s.stand,swaps}};}
 function scrBot(s){const options=scrActions(s);if(!options.length)return null;const value=m=>{const a=val[s.b[m.a].toLowerCase()],b=val[s.b[m.z].toLowerCase()];return Math.abs(a-b)+(m.swap==='enemy'?100:0)};for(const m of options.sort((a,b)=>value(b)-value(a)).slice(0,8)){if(value(m)<400)continue;const t=scrPosition(s,m);if(!check({...t,w:s.w}))return m;}return null;}
@@ -1640,7 +1666,7 @@ function zipEmergenceThreat(s,i,w){
  if(!ph||!ph.piece||ph.at<0||ph.at>=64||white(ph.piece)!==w)return false;
  if(ph.piece.toLowerCase()==='k')return ph.left===0&&Math.max(Math.abs((ph.at>>3)-(i>>3)),Math.abs(ph.at%8-i%8))<=1;
  if(ph.left!==1)return false;
- return zipRoute(s,ph.piece,ph.at,i,false,true);
+ return bbWalk(s,ph.at,i,s.stand.bb?.under?.[+!w]||null,ph.piece)&&zipRoute(s,ph.piece,ph.at,i,false,true);
 }
 // A phased piece is stored below the surface, never as a movement obstacle.
 function zipRoute(s,piece,a,z,phase,capturing){
@@ -1681,6 +1707,8 @@ function zipActions(s){
    for(let z=0;z<64;z++){
     const target=s.b[z],occupied=target!=='.';
     if(!intangible&&occupied&&(white(target)===s.w||lastRoyal(s.b,target)))continue;
+    const mark=kind==='step'?st.bb?.under?.[side]:st.bb?.riders?.[a];
+    if(mark&&!bbWalk(s,a,z,mark,piece))continue;
     if((zipRoute(s,piece,a,z,intangible,!intangible&&occupied)||intangible&&occupied&&white(target)!==s.w&&piece.toLowerCase()==='p'&&zipRoute(s,piece,a,z,true,true)))add(kind,a,z,piece);
    }
   }
@@ -1844,9 +1872,9 @@ function pawnEP(s,a,z){
  if(z===s.ep&&victim.toLowerCase()==='p')return true;
  return !lastRoyal(s.b,victim)&&bbPassantThreat(s,a,side)
 }
-function bbWalk(s,a,z){
- const rec=s.stand?.bb?.marks[a];if(!rec)return true;
- const t=scrType(s,a),dr=(z>>3)-(a>>3),dc=z%8-a%8;
+function bbWalk(s,a,z,rec=s.stand?.bb?.marks[a],piece=null){
+ if(!rec)return true;
+ const t=piece?piece.toLowerCase():scrType(s,a),dr=(z>>3)-(a>>3),dc=z%8-a%8;
  if(rec.lock||rec.slow&&wouDistance(a,z)>1)return false;
  if(!rec.weak)return true;
  if(t==='p')return dc===0;
@@ -1928,6 +1956,47 @@ function bbActions(s){
  }
  return out
 }
+function bbTickMark(rec,tick,moved){
+ for(const id of ['boost','weak','lock'])if(rec[id]&&tick&&--rec[id]===0)delete rec[id];
+ if(!rec.boost)delete rec.ground;
+ if(rec.slow&&moved&&--rec.slow===0)delete rec.slow;
+ return Object.keys(rec).length>0
+}
+function bbHiddenMarks(pos,m,n,map,d,tick){
+ const old=pos.stand.bb,zip=n.stand.zip,side=+!pos.w;
+ if(!zip)return;
+ const emerge=(rec,z,piece)=>{
+  if(n.b[z]!=='.'&&white(n.b[z])===white(piece))d.marks[z]=rec
+ };
+ function keep(mark,piece,z,move,kind,id){
+  if(!mark||!piece)return;
+  const rec={...mark};
+  if(rec.age&&tick&&--rec.age===0){
+   if(kind==='return'){
+    if(n.b[z]==='.'||white(n.b[z])!==white(piece)||!wouRemove(n,z))return;
+    delete d.marks[z]
+   }else if(kind==='under')zip.phase[id]=null;
+   else{delete zip.pockets[z];if(zip.gePockets)delete zip.gePockets[z]}
+   n.bbDeaths.push({piece,z,hidden:kind!=='return'});n.half=0;
+   return
+  }
+  if(!bbTickMark(rec,tick,move))return;
+  if(kind==='return')emerge(rec,z,piece);
+  else if(kind==='under')(d.under??=[null,null])[id]=rec;
+  else (d.riders??={})[z]=rec
+ }
+ for(let id=0;id<2;id++){
+  const prev=pos.stand.zip?.phase[id],ph=zip.phase[id],step=side===id&&m.zip==='step';
+  if(prev&&old.under?.[id])keep(old.under[id],prev.piece,ph?.at??(step?m.z:prev.at),step,ph?'under':'return',id);
+ }
+ for(const [k,mark] of Object.entries(old.riders||{})){
+  const a=+k,p=pos.stand.zip?.pockets[a],z=map[a];
+  if(m.zip==='exit'&&a===m.a)keep(mark,p,m.z,true,'return');
+  else if(z!==undefined&&zip.pockets[z]===p)keep(mark,p,z,false,'rider')
+ }
+ if(m.zip==='phase'&&zip.phase[side])keep(old.marks[m.a],pos.b[m.a],m.a,false,'under',side);
+ if(m.zip==='enter'&&zip.pockets[m.z])keep(old.marks[m.a],pos.b[m.a],m.z,true,'rider')
+}
 function bbFinish(pos,m,n){
  const old=pos.stand?.bb;
  if(!old||!n.stand||n.zipInvalid)return n;
@@ -1937,7 +2006,7 @@ function bbFinish(pos,m,n){
  for(const a of old.fresh||[8,9,10,11,12,13,14,15,48,49,50,51,52,53,54,55]){
   if(map[a]===a&&pos.b[a].toLowerCase()==='p'&&n.b[a]===pos.b[a]&&bbFresh(pos,a))d.fresh.push(a)
  }
- if(m.ge==='life')d.fresh.push(m.a);
+ if(m.ge==='life'&&n.b[m.a]!=='.')d.fresh.push(m.a);
  n={...n,stand:{...n.stand,bb:d},bbDeaths:[]};
  if(tick)for(const id of ['bbAge','bbSpin'])d[id][1-i]=Math.max(0,d[id][1-i]-1);
  if(m.sm==='tail'&&n.b[m.to]===pos.b[m.z])map[m.z]=m.to;
@@ -1955,11 +2024,9 @@ function bbFinish(pos,m,n){
     continue
    }
   }
-  for(const id of ['boost','weak','lock'])if(rec[id]&&tick&&--rec[id]===0)delete rec[id];
-  if(!rec.boost)delete rec.ground;
-  if(rec.slow&&a!==z&&white(pos.b[a])===pos.w&&m.a===a&&--rec.slow===0)delete rec.slow;
-  if(Object.keys(rec).length)d.marks[z]=rec
+  if(bbTickMark(rec,tick,a!==z&&white(pos.b[a])===pos.w&&m.a===a))d.marks[z]=rec
  }
+ bbHiddenMarks(pos,m,n,map,d,tick);
  for(const prev of old.balls){
   const ball={...prev,inside:prev.inside.map(a=>map[a]).filter(z=>z!==undefined)};
   if(n.b[ball.at]!=='.'){
@@ -2005,7 +2072,7 @@ function geActions(s){
  if(life&&p==='.'&&a>=8&&a<56&&kings.some(k=>Math.max(Math.abs((a>>3)-(k>>3)),Math.abs(a%8-k%8))<=2))out.push({ge:'life',a,z:a,p:''});
  if(sense&&p!=='.'&&white(p)!==s.w&&p.toLowerCase()!=='k')out.push({ge:'sense',a,z:a,p:''});
  }
- return out.filter(m=>checkedFreeReply(s,geCast(s,m)));
+ return out.filter(m=>checkedFreeReply(s,apply(s,m)));
 }
 function geCast(s,m){
  const d=geCopy(s),i=+!s.w,b=s.b.slice(),st={...s.stand,ge:d,handFree:'ge:'+m.ge};
@@ -2035,10 +2102,30 @@ function geResolve(s){
  if(left&&n.b[z]&&n.b[z]!=='.'&&white(n.b[z])===s.w)d.marks[z]=left;
  else if(left&&n.b[q.a]===q.piece)d.marks[q.a]=left;
  for(let j=0;j<2;j++)if(d.wait[j]&&n.b[d.wait[j].a]!==d.wait[j].piece)d.wait[j]=null;
- return {...s,b:n.b,rights:n.rights,half:n.half===0?0:s.half,stand:st,geDone:{a:q.a,z,p:q.p,cap:s.b[q.z]!=='.'&&n.b[q.z]!==s.b[q.z]?s.b[q.z]:''}};
+ return {...s,b:n.b,rights:n.rights,half:n.half===0?0:s.half,stand:st,geDone:{a:q.a,z,p:q.p,cap:captureSquares(probe,m).map(a=>s.b[a]).join('')}};
 }
 function apply(pos,m,frames=null){
- if(m.bb)return bbCast(pos,m);if(m.ge)return bbFinish(pos,m,geCast(pos,m));
+ const n=applyTurn(pos,m,frames);
+ if(n.w!==pos.w&&n.stand?.heaven?.command[+!n.w]!=null){
+  if(hdCommand(n)===null||!moves(n).length){
+   const h=hdCopy(n.stand.heaven);h.command[+!n.w]=null;
+   n.stand={...n.stand,heaven:h}
+  }
+ }
+ return n
+}
+function applyTurn(pos,m,frames=null){
+ if(m.bb)return bbCast(pos,m);if(m.ge){
+  let cast=geCast(pos,m);
+  if(m.ge==='life'){
+   cast=wouFinish(pos,m,cast);
+   const d=cast.stand.ge;
+   d.created=d.created.map((xs,i)=>xs.filter(a=>cast.b[a]===(i?'p':'P')));
+   for(const a in d.marks)if(cast.b[a]==='.')delete d.marks[a];
+   d.wait=d.wait.map(q=>q&&cast.b[q.a]===q.piece?q:null);
+  }
+  return bbFinish(pos,m,cast)
+ }
  if(!pos.stand?.ge||pos.geResolving)return applyCore(pos,m);
  const delay=geDelayed(pos,m),i=+!pos.w,d=geCopy(pos);
  const n=applyCore(pos,delay?{a:m.a,z:m.a,p:'',geWait:true,echoGuardResolved:true}:m);
@@ -2052,6 +2139,7 @@ function apply(pos,m,frames=null){
   const a=+key,p=pos.b[a],owner=+!white(p),left=val-Number(tick&&i===owner);
   let z=m.hand==='pull'&&m.a===a?m.z:m.sm==='tail'&&m.z===a?m.to:fingerPushMap(pos,m)[a]??a;
   if(!delay&&m.a===a&&n.b[a]!==p&&n.b[m.z]===p)z=m.z;
+  if(!delay&&p.toLowerCase()==='r'&&pos.b[m.a]?.toLowerCase()==='k'&&!m.travel&&!m.bbLeap&&m.via===undefined&&Math.abs(m.z-m.a)===2&&a===(m.z>m.a?m.a+3:m.a-4)&&n.b[a]==='.')z=(m.a+m.z)/2;
   if(left>0&&n.b[z]===p)d.marks[z]=left;
  }
  for(let j=0;j<2;j++)if(d.wait[j]&&n.b[d.wait[j].a]!==d.wait[j].piece)d.wait[j]=null;
@@ -2158,7 +2246,16 @@ function moves(s,allowIntermediate=false){
 }
  const valid=out.filter(m=>{if((s.b[m.z].toLowerCase()==='k'&&!twoKings(s,!s.w))||echoCastleBlocked(s,m))return false;const stopped=s.stand?.stopped===+!s.w;if(stopped&&!stopEligible(s,m))return false;if(!tuskRange(s,m.a,m.z))return false;const t=stopped?stopMovePosition(s,m,true):apply(s,m);return !t.zipInvalid&&hdMateAllowed(s,t)&&(allowIntermediate||royalSafe(t,s.w)||shelteredKing(s,s.w)&&captureSquares(s,m).some(i=>s.stand.zip.pockets[i]===(s.w?'K':'k')))});const chained=s.stand?.scary?.chain?.side===+!s.w?valid.filter(m=>s.stand.scary.chain.left.includes(m.a)):valid;return hdCommand(s)!==null?hdForced(s,chained):chained;
 }
-const key=(s,ms)=>s.b.join('')+s.w+s.rights+(s.stand?JSON.stringify(s.stand, (k,v)=>k==='moodyData'&&v?{...v,ply:0,dead:(v.dead||[]).map(x=>({...x,ply:(v.ply||0)-x.ply}))}:v):'')+':'+(s.ep>=0&&ms.some(m=>m.z===s.ep&&s.b[m.a].toLowerCase()==='p'&&m.a%8!==m.z%8)?s.ep:-1);
+function repetitionStand(s){
+ const st={...s.stand};
+ if(st.bb){
+  const fresh=st.bb.fresh||s.b.flatMap((p,a)=>p.toLowerCase()==='p'&&bbFresh(s,a)?[a]:[]);
+  st.bb={...bbData(),...st.bb,fresh:fresh.slice().sort((a,b)=>a-b)}
+ }
+ if(st.zip&&!st.zip.phase.some(Boolean)&&!Object.keys(st.zip.pockets).length&&!st.zip.separate.some(Boolean)&&!st.zip.enter.some(Boolean))delete st.zip;
+ return st
+}
+const key=(s,ms)=>s.b.join('')+s.w+s.rights+(s.stand?JSON.stringify(repetitionStand(s), (k,v)=>k==='moodyData'&&v?{...v,ply:0,dead:(v.dead||[]).map(x=>({...x,ply:(v.ply||0)-x.ply}))}:v):'')+':'+(s.ep>=0&&ms.some(m=>m.z===s.ep&&s.b[m.a].toLowerCase()==='p'&&m.a%8!==m.z%8)?s.ep:-1);
 function outcome(s,ms,seen){
  for(const w of [true,false])if(!s.b.includes(w?'K':'k')&&!shelteredKing(s,w))return w?'Black wins':'White wins';if(!ms.length)return check(s)?(s.w?'Checkmate · Black wins':'Checkmate · White wins'):'Draw · stalemate';
  if(seen>=3)return 'Draw · threefold repetition';if(s.half>=100)return 'Draw · fifty-move rule';
@@ -2170,7 +2267,7 @@ function outcome(s,ms,seen){
 function notation(s,m,ms,t){if(m.bb||m.ge)return pathName(m);if(geDelayed(s,m))return 'Sensory Overload · '+sq(m.a)+' ⧖';if(m.wou||m.hd||m.sm)return pathName(m);if(m.tusk)return zipSecret(s,m)?'?':pathName(m);if(zipSecret(s,m))return '?';if(m.cd)return pathName(m);if(m.swap)return pathName(m);if(m.moody)return (m.moody==='rebroadcast'?'⟲ ':'⏪ ')+pathName(m);if(m.stop)return '⏱ Time Stop';if(m.finger)return '☄ Star Finger '+(fingerPush(s,m)?'⇢ ':'x')+sq(m.z)+(check(t)?(actions(t).length?'+':'#'):'');if(m.echo)return pathName(m);if(t.echoEvent)return pathName(m)+' · '+(t.echoEvent.kind==='burn'?'Sizzle':'Whoosh'+(t.echoEvent.stop>=0?' → '+sq(t.echoEvent.stop):''))+(check(t)?'+':'');if(m.hand)return (m.hand==='pull'?'⇢ ':'✕ ')+pathName(m)+(check({...t,w:!s.w})?'+':'');if(m.travel)return '◇ '+pathName(m)+(check({...t,w:!s.w})?'+':'');const wall=barrier(s,m);if(wall)return '✦ '+pathName(m)+' ↝ '+sq(wall.stop)+(check(t)?(actions(t).length?'+':'#'):'');if(m.via!==undefined)return "⌁ " +pathName(m)+(check(t)?(actions(t).length?"+":"#"):"");const piece=s.b[m.a].toUpperCase(),cap=s.b[m.z]!=='.'||piece==='P'&&pawnEP(s,m.a,m.z)&&m.a%8!==m.z%8;let label;
  if(piece==='K'&&!m.bbLeap&&Math.abs(m.z-m.a)===2)label=m.z>m.a?'O-O':'O-O-O';
  else{const others=ms.filter(x=>!freeAction(x)&&x.via===undefined&&x.a!==m.a&&x.z===m.z&&s.b[x.a]===s.b[m.a]);let pre=piece==='P'?(cap?files[m.a%8]:''):piece;
- if(others.length)pre+=others.every(x=>x.a%8!==m.a%8)?files[m.a%8]:others.every(x=>(x.a>>3)!==(m.a>>3))?sq(m.a)[1]:sq(m.a);
+ if(piece!=='P'&&others.length)pre+=others.every(x=>x.a%8!==m.a%8)?files[m.a%8]:others.every(x=>(x.a>>3)!==(m.a>>3))?sq(m.a)[1]:sq(m.a);
  label=pre+(cap?'x':'')+sq(m.z)+(m.p?'='+m.p.toUpperCase():'')}
  return label+(check(t)?(actions(t).length?'+':'#'):'');
 }
@@ -2447,7 +2544,7 @@ function fxBanner(text){fxLabel=text;seats();$('board').querySelector('.queenFxB
 // Rewind actual recorded moves, rather than matching identical pieces by type.
 function dustFrame(pos){draw(null,pos);$('board').classList.add('dustRewind');fxBanner('BITES THE DUST')}
 function dustMotion(piece,frames,duration,delay=0){if(!piece||matchMedia('(prefers-reduced-motion: reduce)').matches)return;piece.animate(frames,{duration,delay,easing:'ease-in-out',fill:'both'})}
-function rawAfterMove(pos,m){if(m.hd||m.tusk||m.moody||m.zip||m.cd||m.swap)return apply(pos,m);if(m.stop)return pos;if(m.finger)return {...fingerRaw(pos,m),stand:pos.stand};if(m.echo)return echoPosition(pos,m);if(m.hand)return handPosition(pos,m);const wall=barrier(pos,m);if(wall)return deflect(pos,m,wall);return m.via===undefined?plainMove(pos,m):plainMove(midpoint(pos,m.a,m.via),{a:m.via,z:m.z,p:''})}
+function rawAfterMove(pos,m){if(m.bb||m.ge||m.wou||m.sm||m.hd||m.tusk||m.moody||m.zip||m.cd||m.swap)return apply(pos,m);if(m.stop)return pos;if(m.finger)return {...fingerRaw(pos,m),stand:pos.stand};if(m.echo)return echoPosition(pos,m);if(m.hand)return handPosition(pos,m);const wall=barrier(pos,m);if(wall)return deflect(pos,m,wall);return m.via===undefined?plainMove(pos,m):plainMove(midpoint(pos,m.a,m.via),{a:m.via,z:m.z,p:''})}
 async function recoverForRewind(pos,missing,token){
  dustFrame(pos);
  for(const i of missing){const tile=boardTile(i);if(!tile)continue;tile.style.zIndex=5;dustMotion(tile.querySelector('.piece'),[{opacity:0,transform:'scale(.25)',filter:'brightness(3) blur(3px)'},{opacity:1,transform:'scale(1)',filter:'none'}],520)}
@@ -2466,7 +2563,7 @@ async function reverseLeg(pos,after,m,token){
  for(let i=0;i<64;i++)if(!arrivals.has(i)&&pos.b[i]!=='.'&&pos.b[i]!==after.b[i]){const tile=boardTile(i),piece=tile?.querySelector('.piece');if(tile)tile.style.zIndex=2;dustMotion(piece,[{opacity:0,transform:'scale(.65)'},{opacity:1,transform:'scale(1)'}],440,320)}
  await fxWait(duration+90);return token===epoch
 }
-async function reverseRecordedMove(pos,m,after,token){if(m.hd)return true;if(m.tusk)return recoverForRewind(pos,pos.b.flatMap((p,i)=>p!=='.'&&p!==after.b[i]?[i]:[]),token);if(m.moody==='rebroadcast')return recoverForRewind(pos,captureSquares(pos,m),token);if(m.moody==='playback')return reverseLeg(pos,after,{...m,travel:true},token);if(m.zip){
+async function reverseRecordedMove(pos,m,after,token){if(m.bb||m.ge||m.wou||m.sm||m.hd)return true;if(m.tusk)return recoverForRewind(pos,pos.b.flatMap((p,i)=>p!=='.'&&p!==after.b[i]?[i]:[]),token);if(m.moody==='rebroadcast')return recoverForRewind(pos,captureSquares(pos,m),token);if(m.moody==='playback')return reverseLeg(pos,after,{...m,travel:true},token);if(m.zip){
   // Only the owner sees the underground movement. Public emergence/entry is not secret.
   const old=zipState(pos),side=+!pos.w,ph=old.phase[side];
   if(m.zip==='step'&&ph&&scrViewer()===side){dustFrame(pos);const ghost=boardTile(ph.at)?.querySelector('.zipGhost');const sign=flipped?-100:100;dustMotion(ghost,[{transform:'translate('+((m.z%8-ph.at%8)*sign)+'%,'+(((m.z>>3)-(ph.at>>3))*sign)+'%)'},{transform:'translate(0,0)'}],850);await fxWait(940);return token===epoch;}
@@ -2477,9 +2574,9 @@ async function reverseRecordedMove(pos,m,after,token){if(m.hd)return true;if(m.t
  if(!await reverseLeg({...mid,stand:pos.stand},after,{a:m.via,z:m.z,p:''},token))return false;
  return reverseLeg(pos,mid,{a:m.a,z:m.via,p:''},token)
 }
-async function animateDust(before,m,raw,token){
+async function animateDust(before,m,raw,token,cell=m.z){
  const target=rewindTarget(before,entries.map(e=>e.before),entries.map(e=>e.m)),prior=entries.slice(entries.length-target.remove).reverse();
- if(!await recoverForRewind(raw,[m.z],token))return false;
+ if(!await recoverForRewind(raw,[cell],token))return false;
  if(!await reverseRecordedMove(before,m,raw,token))return false;
  for(const previous of prior){const prevRaw=rawAfterMove(previous.before,previous.m);const missing=prevRaw.b.flatMap((p,i)=>p!=='.'&&before.b[i]==='.'?[i]:[]);
   if(missing.length&&!await recoverForRewind(prevRaw,missing,token))return false;
@@ -2492,9 +2589,10 @@ async function animateQueen(before,m,next,reason,mine,firstSeen,token){
  const visual={...raw,stand:next.stand};fxLabel=reason?tr(reason):tr('First Bomb');draw(m.tusk||m.moody||m.zip||m.hand||m.finger||special&&viewingEnemyErase(before)?null:special?{...m,firstSeen}:m,visual);
  const ghosts=captureSquares(before,m).map(i=>victimGhost(before,i)).filter(Boolean);
  await fxWait(special&&!firstSeen?650:340);if(token!==epoch)return false;ghosts.forEach(g=>g.remove());
- if(reason&&check({...next,w:!before.w})){boardTile(next.b.indexOf(before.w?'k':'K'))?.classList.add('check');fxBanner(tr(reason));await fxWait(350);if(token!==epoch)return false}
+ const loss=reason&&dustAgeLoss(before,next),defender=reason&&!dustOwner(before,next);
+ if(reason&&check({...next,w:defender})){boardTile(next.b.indexOf(defender?'K':'k'))?.classList.add('check');fxBanner(tr(reason));await fxWait(350);if(token!==epoch)return false}
  if(mine!==null){fxBanner(tr('First Bomb'));for(const i of captureSquares(before,m))if(i!==m.z&&before.stand.mines[+before.w].includes(i))blastAt(i,false);blastAt(m.z,next.b[m.z]==='.');await fxWait(650);if(token!==epoch)return false}
- if(reason){if(!m.moody&&!m.hand&&(mine===null||next.b[m.z]!=='.')){fxBanner('Killer Queen');blastAt(m.z,true);await fxWait(650);if(token!==epoch)return false}kiraVoice(1);fxBanner('BITES THE DUST');$('board').classList.add('dustRewind');await fxWait(480);if(token!==epoch)return false;if(!await animateDust(before,m,visual,token))return false;$('board').classList.remove('dustRewind')}
+ if(reason){if(loss||(!m.moody&&!m.hand&&(mine===null||next.b[m.z]!=='.'))){fxBanner('Killer Queen');blastAt(loss?.z??m.z,true);await fxWait(650);if(token!==epoch)return false}kiraVoice(1);fxBanner('BITES THE DUST');$('board').classList.add('dustRewind');await fxWait(480);if(token!==epoch)return false;if(!await animateDust(before,m,visual,token,loss?.z))return false;$('board').classList.remove('dustRewind')}
  return true
 }
 $('bombBtn').onclick=()=>{if($('bombBtn').disabled)return;clearHint();choosingPawn=!choosingPawn;bombSquare=null;selection=null;draw()};
@@ -2757,7 +2855,7 @@ async function bbShow(m,token){
 }
 
 function bbFade(deaths){
- for(const e of deaths||[]){
+ for(const e of deaths||[]){if(e.hidden)continue;
  const tile=boardTile(e.z);if(!tile)continue;
  const fig=document.createElement('span');fig.className='bbDust';fig.textContent=glyph(e.piece);tile.append(fig);
  setTimeout(()=>fig.remove(),820)
@@ -3135,12 +3233,12 @@ scrOwn:['Allied Soul Exchange','free','Swap the movement types of two friendly p
 scrEnemy:['Enemy Soul Exchange','move','Swap the movement types of two enemy pieces for four rounds. If one is lost, the survivor keeps the swapped movement permanently.','Поміняй типи руху двох ворожих фігур на чотири раунди. Якщо одна втрачена, друга зберігає новий рух назавжди.','Поменяй типы движения двух вражеских фигур на четыре раунда. При потере одной другая сохраняет новый ход навсегда.','Zamień sposoby ruchu dwóch wrogich figur na cztery rundy. Po utracie jednej druga zachowuje nowy ruch na stałe.'],
 cdRestore:['Restoration','move','Restore a captured friendly piece on its death square or an adjacent free square. Costs twice its base material value.','Відроди свою захоплену фігуру на місці втрати або поруч. Ціна — подвійна базова вартість фігури.','Восстанови свою взятую фигуру на месте потери или рядом. Цена — двойная базовая стоимость фигуры.','Przywróć zbitą własną figurę na polu utraty lub obok. Koszt to dwukrotna bazowa wartość figury.'],
 cdReconstruct:['Reconstruction','move','Return a friendly non-king piece to its original square if it is empty and the move is legal.','Поверни свою фігуру, крім короля, на її початкову клітинку, якщо вона вільна й хід легальний.','Верни свою фигуру, кроме короля, на исходную клетку, если она свободна и ход легален.','Cofnij własną figurę, poza królem, na jej pole początkowe, jeśli jest wolne i ruch jest legalny.'],
-zipPhase:['Zipper Separation','free','Hide a friendly piece underground (not the queen). It passes through other pieces and cannot give check while hidden. It reappears after its allowed underground moves.','Сховай свою фігуру під землею, крім ферзя. Вона проходить крізь фігури й не дає шаху, доки прихована. Після підземних рухів повертається.','Спрячь свою фигуру под землёй, кроме ферзя. Она проходит сквозь фигуры и не даёт шах, пока скрыта. После подземных ходов возвращается.','Ukryj własną figurę pod ziemią, poza hetmanem. Przechodzi przez figury i nie szachuje, dopóki jest ukryta. Wraca po ruchach pod ziemią.'],
+zipPhase:['Zipper Separation','free','Hide a friendly piece underground (not the queen). It passes through other pieces and cannot give check while hidden. It returns after its underground moves. Ball Breaker marks stay active underground.','Сховай свою фігуру під землею, крім ферзя. Вона проходить крізь фігури й не дає шаху, доки прихована. Після підземних рухів повертається. Мітки Ball Breaker діють і під землею.','Спрячь свою фигуру под землёй, кроме ферзя. Она проходит сквозь фигуры и не даёт шах, пока скрыта. После подземных ходов возвращается. Метки Ball Breaker действуют и под землёй.','Ukryj własną figurę pod ziemią, poza hetmanem. Przechodzi przez figury i nie szachuje, dopóki jest ukryta. Wraca po ruchach pod ziemią. Efekty Ball Breaker działają też pod ziemią.'],
 zipEnter:['Zipper Stowaway','move','Move a friendly non-king piece inside an enemy piece using a zipper. Later emerge from its host onto a legal square.','Сховай свою фігуру, крім короля, всередині ворожої. Пізніше вийди з неї на легальну клітинку.','Спрячь свою фигуру, кроме короля, внутри вражеской. Позже выйди из неё на легальную клетку.','Ukryj własną figurę, poza królem, wewnątrz wroga. Później wyjdź na legalne pole.'],
 zipStep:['Move phantom','move','Move the hidden piece along its legal underground route; it eventually returns to the board.','Пересунь приховану фігуру під землею; після завершення ефекту вона повернеться.','Передвинь скрытую фигуру под землёй; после окончания эффекта она вернётся.','Przesuń ukrytą figurę pod ziemią; po zakończeniu efektu wróci na planszę.'],
 moodyReplay:['Chronological Rebroadcasting','free','Replay the last movement of a friendly piece, or a recently lost piece, locking enemies along its route for their next turn. Cooldown: 6 turns. Knights and kings cannot be replayed.','Відтвори останній рух своєї або нещодавно втраченої фігури, блокуючи рух ворогів на маршруті на 1 їхній хід. Кулдаун: 6 ходів. Коня й короля вибирати не можна.','Повтори последний ход своей или недавно потерянной фигуры, блокируя движение врагов на пути на 1 их ход. Перезарядка: 6 ходов. Коня и короля выбирать нельзя.','Odtwórz ostatni ruch własnej lub niedawno utraconej figury, blokując ruch wrogów na trasie na 1 ich ruch. Odnowienie: 6 ruchów. Nie dotyczy skoczka ani króla.'],
 moodyPlayback:['Playback Controls','free','Return an enemy piece to its previous square if that square is empty.','Поверни ворожу фігуру на її попередню клітинку, якщо вона вільна.','Верни фигуру врага на предыдущую клетку, если она свободна.','Cofnij figurę przeciwnika na jej poprzednie pole, jeśli jest wolne.'],
-hdCommand:['Command Writing','free','Choose an enemy piece with a legal move. The opponent must move that piece next but chooses the destination. You cannot give mate this turn.','Вибери ворожу фігуру з легальним ходом. Наступного ходу суперник мусить піти цією фігурою, але сам обирає дозволене поле. У хід активації не можна ставити мат.','Выбери фигуру врага с легальным ходом. На следующем ходу враг обязан двигать её. В ход активации нельзя поставить мат.','Wybierz figurę wroga z legalnym ruchem. Przeciwnik musi ruszyć nią w następnej turze. W turze aktywacji nie można zamatować.'],
+hdCommand:['Command Writing','free','Choose an enemy piece with a legal move. The opponent must move that piece next but chooses the destination. If the piece has no legal move when the turn starts, the command ends. You cannot give mate this turn.','Вибери ворожу фігуру з легальним ходом. Наступного ходу суперник мусить піти цією фігурою, але сам обирає дозволене поле. Якщо на початку ходу ця фігура не має дозволених ходів, наказ скасовується. У хід активації не можна ставити мат.','Выбери фигуру врага с легальным ходом. На следующем ходу враг обязан двигать её. Если в начале хода фигура не может ходить, приказ отменяется. В ход активации нельзя поставить мат.','Wybierz figurę wroga z legalnym ruchem. Przeciwnik musi ruszyć nią w następnej turze. Jeśli na początku tury figura nie ma legalnego ruchu, rozkaz wygasa. W turze aktywacji nie można zamatować.'],
 hdMemory:['Memory Removal','free','Hide your next move visually until the opponent finishes their reply. The actual board changes normally, and the hidden piece can still be captured.','Приховай свій наступний рух до завершення ходу ворога. Справжня позиція змінюється, і приховану фігуру можна захопити.','Спрячь свой следующий ход до окончания ответа врага. Реальная позиция меняется, скрытую фигуру можно взять.','Ukryj następny ruch do końca odpowiedzi przeciwnika. Rzeczywista pozycja zmienia się normalnie, ukrytą figurę można zbić.'],
 smDino:['Dinosaur Transformation','free','Permanently turn a pawn into a dinosaur: it moves one square in any direction or two orthogonally without jumping. When one moves, all available dinosaurs must move. Capturing it grants 3 material points and lets the opponent spawn a pawn nearby.','Назавжди перетвори пішака: він ходить на одну клітинку в будь-який бік або на дві по прямій без стрибка. Рух одним динозавром зобов’язує рухати всіма доступними. Захоплення дає 3 очки матеріалу й дозволяє ворогу створити пішака поруч.','Навсегда преврати пешку: она ходит на одну клетку в любую сторону или на две по прямой без прыжка. При движении одного динозавра надо двигать всех доступных. Взятие даёт 3 очка материала и позволяет врагу создать пешку рядом.','Zmień piona na stałe: rusza się o jedno pole w dowolnym kierunku lub dwa w linii prostej bez przeskakiwania. Ruch jednego wymaga ruchu wszystkimi dostępnymi dinozaurami. Zbicie daje 3 punkty materiału i pozwala wrogowi stworzyć piona obok.'],
 smTail:['Tail Punch','free','Use a friendly piece to knock an adjacent enemy two squares away (one if blocked). Choose one of three outward directions. Kings and pinned pieces cannot be targeted.','Своєю фігурою відкинь сусіднього ворога на дві клітинки (на одну, якщо заблоковано). Вибери один із трьох напрямків назовні. Королів і зв’язані фігури вибирати не можна.','Своей фигурой отбрось соседнего врага на две клетки (на одну, если заблокировано). Выбери одно из трёх направлений наружу. Королей и связанные фигуры выбирать нельзя.','Własną figurą odepchnij sąsiedniego wroga o dwa pola (o jedno, jeśli zablokowane). Wybierz jeden z trzech kierunków na zewnątrz. Nie dotyczy królów ani związanych figur.'],
@@ -3337,7 +3435,7 @@ function stopBotWorker(){clearTimeout(botWatchdog);botWatchdog=0;botWorker?.term
 function startEngine(){const version=epoch;stopBotWorker();worker?.terminate();worker=engineWorker(';onmessage=e=>{const {s,m,d,id}=e.data;try{postMessage({id,result:boundedReview(s,m,d)})}catch(err){postMessage({id,result:null})}}');const current=worker;worker.onmessage=e=>{if(version!==epoch||current!==worker)return;const {id,result}=e.data;if(result&&entries[id]){entries[id].review=result;log()}};}
 function requestBotMove(depth,noise,budget){
  stopBotWorker();const version=epoch,position=s,id=++serial;
- const finish=result=>{if(epoch!==version||s!==position||!busy||ending||!botSide(s.w)||serial!==id)return;stopBotWorker();const choice=result&&botLegalPlan(s,result,legal)?result:botEmergency(botSearchPosition(s),legal);if(choice)animateBot(choice,Math.max(0,thinkUntil-performance.now()));else{busy=false;draw()}};
+ const finish=result=>{if(epoch!==version||s!==position||!busy||ending||!botSide(s.w)||serial!==id)return;stopBotWorker();const choice=result&&botLegalPlan(s,result,legal)?result:botFallback(s,legal);if(choice)animateBot(choice,Math.max(0,thinkUntil-performance.now()));else{busy=false;draw()}};
  try{botWorker=engineWorker(';onmessage=e=>{const {s,d,noise,budget}=e.data;postMessage(boundedBot(scrBotView(s),d,noise,budget))}');const current=botWorker;current.onmessage=e=>{if(current===botWorker)finish(e.data)};current.onerror=()=>{if(current===botWorker)finish(null)};botWatchdog=setTimeout(()=>{if(current===botWorker)finish(null)},budget+250);current.postMessage({s:botSearchPosition(s),d:depth,noise,budget});}catch(e){finish(null)}
 }
 function clockNow(){const t=clocks.slice();if(timed&&live&&!ending&&!fxActive&&!tuskSceneHold)t[+!s.w]-=Date.now()-stamp;return t}
@@ -3567,8 +3665,8 @@ async function play(m,review=null,replay=false,localPrediction=null){
   const target=completeDustRewind(before,m,t,entries.map(e=>e.before),entries.map(e=>e.m));if(!replay&&target.retaliation){fxActive=true;busy=true;draw(null,target.visual);fxBanner('BITES THE DUST');await fxWait(180);if(token!==epoch)return;blastAt(target.retaliation.a,true);await fxWait(700);if(token!==epoch)return;fxActive=false;busy=false;fxLabel='';stamp=Date.now()}entries.splice(entries.length-target.remove,target.remove);s=target.position;legal=actions(s);counts=rebuildCounts(entries.map(e=>e.before),s);ending=outcome(s,legal,counts.get(key(s,legal))||1);resultShown=false;if(mode!=='local')undoStack=undoStack.filter(e=>e.length<entries.length);lockedReply=null;clearTimeout(pendingBot);startEngine();entries.forEach((e,id)=>{if(!e.secret&&!e.review&&!e.m.bb&&!e.m.ge&&!geDelayed(e.before,e.m)&&!e.m.swap&&!e.m.echo)worker.postMessage({s:e.before,m:e.m,id,d:3})});dustNotice='Bites the Dust · '+tr(reason)+' · '+tr('Time rewound')+' · '+tr(target.side?'Black':'White')+' · '+s.stand.dust[target.side];retryBot=botSide(s.w);draw();log();scheduleBot();seats();return
  }
  if(mode!=='net'){if(mode==='bot'&&before.w&&!before.stand?.handFree)undoStack.push({length:entries.length,position:before,clocks:clocks.slice()});if(t.w!==before.w)clocks[+!before.w]+=increment;stamp=Date.now()}
- const san=(enemyErase?'⌁ '+sq(m.a)+' → '+sq(m.z):notation(before,m,legal,t))+(t.geDone?" · ⧖ "+sq(t.geDone.z):""),cap=(t.geDone?.cap||"")+captureSquares(before,m).map(i=>before.b[i]).join('')+(wall&&before.b.some((p,i)=>p===(before.w?'p':'P')&&t.b[i]==='.'&&!captureSquares(before,m).includes(i))?(before.w?'p':'P'):''),scaryBonus=[0,0];for(const i of captureSquares(before,m))if(scaryHasDino(before,i))scaryBonus[+!before.w]+=2;
- if(!m.bb&&!m.ge&&!geDelayed(before,m)&&!m.wou&&!m.hd&&!zipSecret(before,m)&&!review&&!m.cd&&!m.swap&&!m.echo&&!m.stop&&!m.moody&&!m.tusk&&before.stand?.stopped!==+!before.w)worker.postMessage({s:before,m,id:entries.length,d:3});const passengerLoss=captureSquares(before,m).map(i=>before.stand?.zip?.pockets[i]||'').join('');entries.push({hdHidden,secret:zipSecret(before,m),review,blast:passengerLoss+(m.bb||m.ge||geDelayed(before,m)||m.wou||m.tusk||m.moody||m.zip||m.cd||m.swap||m.echo||m.stop||m.finger?'':t.echoEvent?t.echoEvent.stop<0?before.b[m.a]:'':m.hand==='delete'?(white(before.b[m.a])===before.w?before.b[m.a]:''):!m.hand&&!wall&&!special&&t.b[m.z]==='.'?before.b[m.a]:''),before,w:before.w,m,san,cap,scaryBonus,spinLoss:(t.bbDeaths||[]).map(x=>x.piece).join('')+(t.tuskChases||[]).map(x=>(x.killed||'')+(x.passenger||'')).join('')+(t.wouEvents||[]).filter(x=>x.kind==='calamity'||x.kind==='flow').map(x=>x.piece||'').join('')});s=t;legal=actions(s);if(mode!=='net'&&localPrediction&&legal.some(m=>same(m,localPrediction)))forcedMove=localPrediction;if(t.w!==before.w){const k=key(s,legal),n=(counts.get(k)||0)+1;counts.set(k,n);ending=outcome(s,legal,n)}
+ const san=(enemyErase?'⌁ '+sq(m.a)+' → '+sq(m.z):notation(before,m,legal,t))+(t.geDone?" · ⧖ "+sq(t.geDone.z):""),cap=captureSquares(before,m).map(i=>before.b[i]).join('')+(wall&&before.b.some((p,i)=>p===(before.w?'p':'P')&&t.b[i]==='.'&&!captureSquares(before,m).includes(i))?(before.w?'p':'P'):''),scaryBonus=[0,0];for(const i of captureSquares(before,m))if(scaryHasDino(before,i))scaryBonus[+!before.w]+=2;
+ if(!m.bb&&!m.ge&&!geDelayed(before,m)&&!m.wou&&!m.hd&&!zipSecret(before,m)&&!review&&!m.cd&&!m.swap&&!m.echo&&!m.stop&&!m.moody&&!m.tusk&&before.stand?.stopped!==+!before.w)worker.postMessage({s:before,m,id:entries.length,d:3});const passengerLoss=captureSquares(before,m).map(i=>before.stand?.zip?.pockets[i]||'').join('');entries.push({hdHidden,secret:zipSecret(before,m),review,blast:passengerLoss+(m.bb||m.ge||geDelayed(before,m)||m.wou||m.tusk||m.moody||m.zip||m.cd||m.swap||m.echo||m.stop||m.finger?'':t.echoEvent?t.echoEvent.stop<0?before.b[m.a]:'':m.hand==='delete'?(white(before.b[m.a])===before.w?before.b[m.a]:''):!m.hand&&!wall&&!special&&t.b[m.z]==='.'?before.b[m.a]:''),before,w:before.w,m,san,cap,scaryBonus,spinLoss:(t.geDone?.cap||"")+(t.bbDeaths||[]).map(x=>x.piece).join('')+(t.tuskChases||[]).map(x=>(x.killed||'')+(x.passenger||'')).join('')+(t.wouEvents||[]).filter(x=>x.kind==='calamity'||x.kind==='flow').map(x=>x.piece||'').join('')});s=t;legal=actions(s);if(mode!=='net'&&localPrediction&&legal.some(m=>same(m,localPrediction)))forcedMove=localPrediction;if(t.w!==before.w){const k=key(s,legal),n=(counts.get(k)||0)+1;counts.set(k,n);ending=outcome(s,legal,n)}
  if(!replay&&special&&!enemyErase&&mine===null&&!t.echoEvent){
  if(!firstSeen)eraseSound(0);
  landing=true;document.body.classList.toggle('landing',true);const token=epoch;
@@ -3588,7 +3686,7 @@ async function play(m,review=null,replay=false,localPrediction=null){
    if(motion){
     await fxWait(special?(firstSeen?340:660):motion.smTailFrom?370:250);
     if(token!==epoch)return;
-    pieceLandingSound(cap.length>(t.geDone?.cap?.length||0));
+    pieceLandingSound(cap.length>0);
    }
    if(token!==epoch)return;
    if(chases.length&&!await animateTuskHoles(before,stage,token,chases))return;
@@ -3611,7 +3709,7 @@ function animateBot(reply,wait){
  eraseSound(0);eraseStage=2;viaSquare=reply.via;firstStep();pendingBot=setTimeout(finish,420)
  },wait)
 }
-function scheduleBot(){if(botSide(s.w)&&live&&!ending){busy=true;const [d,noise]=botSettings(),depth=retryBot?3:d,budget=[0,550,1200,2400,4200][depth];thinkUntil=performance.now()+1500;if(lockedReply){const reply=lockedReply;lockedReply=null;retryBot=false;if(botLegalPlan(s,reply,legal))animateBot(reply,reply.epitaphReview?Math.max(0,thinkUntil-performance.now()):350);else requestBotMove(depth,noise,budget)}else{requestBotMove(depth,retryBot?0:noise,budget);retryBot=false}}}
+function scheduleBot(){if(botSide(s.w)&&live&&!ending){busy=true;const [d,noise]=botSettings(),depth=retryBot?3:d,budget=[0,550,1200,2400,4200][depth];thinkUntil=performance.now()+1500;if(s.stand?.heaven?.hidden[+!s.w])lockedReply=null;if(lockedReply){const reply=lockedReply;lockedReply=null;retryBot=false;if(botLegalPlan(s,reply,legal))animateBot(reply,reply.epitaphReview?Math.max(0,thinkUntil-performance.now()):350);else requestBotMove(depth,noise,budget)}else{requestBotMove(depth,retryBot?0:noise,budget);retryBot=false}}}
 async function api(path,body){const res=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await res.json();if(!res.ok)throw Object.assign(Error(data.error||'Server error'),{status:res.status});return data}
 async function sync(v,replay=false){if(syncing||v.list.length<netIndex)return;syncing=true;const token=epoch;try{tuskSceneHold=!!v.tuskScene;for(const m of v.list.slice(netIndex)){await play(m,null,replay&&v.tuskScene?.ply!==netIndex+1);if(token!==epoch)return;netIndex++}if(v.tuskScene&&netIndex>=v.tuskScene.ply&&room){v=await api('tuskReady',{...room,ply:v.tuskScene.ply});if(token!==epoch)return;}tuskSceneHold=!!v.tuskScene;clocks=v.clocks;stamp=Date.now();live=v.live;ending=v.ending;const changed=JSON.stringify(forcedMove)!==JSON.stringify(v.forced||null);forcedMove=v.forced||null;if(changed){selection=null;draw()}else seats()}finally{if(token===epoch){syncing=false;standHUD()}}}
 async function refresh(id){if(!room||epoch!==id)return;try{const v=await api('state',room);if(epoch!==id)return;await sync(v);$('message').textContent=''}catch(e){if(epoch===id)$('message').textContent=tr('Connection lost. Reconnecting…')}if(epoch===id)poll=setTimeout(()=>refresh(id),650)}
